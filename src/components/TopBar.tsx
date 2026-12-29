@@ -3,12 +3,17 @@ import type { AudioMeterPayload, DecoderStatus } from '../../electron/shared-typ
 import {
   FT8_BANDS,
   PRESET_SDR_SITES,
+  SDR_DIRECTORIES,
   type Ft8Band,
   type SdrAdapterType,
+  type SdrSitePreset,
 } from '../adapters';
+import { isSameSiteUrl } from '../utils/siteStore';
 
 interface TopBarProps {
   currentUrl: string;
+  customSites: SdrSitePreset[];
+  isCurrentBookmarked: boolean;
   adapterType: SdrAdapterType;
   activeBandId: string | null;
   monitorEnabled: boolean;
@@ -16,6 +21,8 @@ interface TopBarProps {
   decoderStatus: DecoderStatus | null;
   onNavigate: (url: string, forcedType?: SdrAdapterType) => void;
   onReload: () => void;
+  onToggleBookmarkCurrent: () => void;
+  onOpenSiteManager: () => void;
   onSelectAdapterType: (type: SdrAdapterType) => void;
   onSelectBand: (band: Ft8Band) => void;
   onToggleMonitor: () => void;
@@ -38,6 +45,8 @@ function formatUtcClock(nowMs: number): { clock: string; slotSec: number; remain
 
 export const TopBar: React.FC<TopBarProps> = ({
   currentUrl,
+  customSites,
+  isCurrentBookmarked,
   adapterType,
   activeBandId,
   monitorEnabled,
@@ -45,6 +54,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   decoderStatus,
   onNavigate,
   onReload,
+  onToggleBookmarkCurrent,
+  onOpenSiteManager,
   onSelectAdapterType,
   onSelectBand,
   onToggleMonitor,
@@ -84,7 +95,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   // Map -60 dBFS .. 0 dBFS to 0% .. 100%
   const audioPct = audioFresh ? Math.max(2, Math.min(100, ((audioDb + 60) / 60) * 100)) : 0;
 
-  const matchedPreset = PRESET_SDR_SITES.find((s) => s.url === currentUrl)?.id ?? '__custom__';
+  const matchedCustom = customSites.find((s) => isSameSiteUrl(s.url, currentUrl));
+  const matchedPresetSite = PRESET_SDR_SITES.find((s) => isSameSiteUrl(s.url, currentUrl));
+  const matchedDir = SDR_DIRECTORIES.find((d) => isSameSiteUrl(d.url, currentUrl));
+  const selectedSiteId =
+    matchedCustom?.id ?? matchedPresetSite?.id ?? matchedDir?.id ?? '__custom__';
 
   const handleUrlSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,9 +110,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const handlePresetChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const preset = PRESET_SDR_SITES.find((s) => s.id === e.target.value);
+    const val = e.target.value;
+    const custom = customSites.find((s) => s.id === val);
+    if (custom) {
+      onNavigate(custom.url, custom.type);
+      return;
+    }
+    const preset = PRESET_SDR_SITES.find((s) => s.id === val);
     if (preset) {
       onNavigate(preset.url, preset.type);
+      return;
+    }
+    const dir = SDR_DIRECTORIES.find((d) => d.id === val);
+    if (dir) {
+      onNavigate(dir.url);
     }
   };
 
@@ -120,17 +146,35 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Row 1: Site selector, custom URL, adapter selector, silent/monitor toggle, jt9 status */}
       <div className={`topbar-row${isMac ? ' titlebar-safe' : ''}`}>
         <select
-          className="select"
-          value={matchedPreset}
+          className="select site-select"
+          value={selectedSiteId}
           onChange={handlePresetChange}
-          title="选择常用 SDR 站点"
+          title="选择收藏站点、预置站点或打开官方 SDR 目录"
         >
-          {PRESET_SDR_SITES.map((site) => (
-            <option key={site.id} value={site.id}>
-              {site.name}
-            </option>
-          ))}
-          {matchedPreset === '__custom__' && <option value="__custom__">自定义站点</option>}
+          {customSites.length > 0 && (
+            <optgroup label="★ 我的收藏">
+              {customSites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  ★ {site.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="预置站点">
+            {PRESET_SDR_SITES.map((site) => (
+              <option key={site.id} value={site.id}>
+                {site.name}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="🌐 官方站点目录（点开后可一键收藏）">
+            {SDR_DIRECTORIES.map((dir) => (
+              <option key={dir.id} value={dir.id}>
+                🌐 {dir.name}
+              </option>
+            ))}
+          </optgroup>
+          {selectedSiteId === '__custom__' && <option value="__custom__">当前自定义站点</option>}
         </select>
 
         <form className="url-form" onSubmit={handleUrlSubmit}>
@@ -139,13 +183,33 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="text"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="输入 WebSDR 或 KiwiSDR 地址，例如 http://websdr1.kfsdr.com:8901/"
+            placeholder="输入 WebSDR 或 KiwiSDR 地址，或从左侧打开官方目录"
           />
           <button type="submit" className="btn btn-primary">
             打开
           </button>
           <button type="button" className="btn" onClick={onReload} title="刷新 SDR 页面">
             刷新
+          </button>
+          <button
+            type="button"
+            className={`btn ${isCurrentBookmarked ? 'btn-bookmarked' : ''}`}
+            onClick={onToggleBookmarkCurrent}
+            title={
+              isCurrentBookmarked
+                ? '已收藏在下拉清单中（点击取消收藏）'
+                : '将当前打开的 WebSDR/KiwiSDR 一键收藏到下拉列表'
+            }
+          >
+            {isCurrentBookmarked ? '★ 已收藏' : '☆ 收藏'}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={onOpenSiteManager}
+            title="管理收藏的 WebSDR / KiwiSDR 站点或浏览官方目录"
+          >
+            站点
           </button>
         </form>
 

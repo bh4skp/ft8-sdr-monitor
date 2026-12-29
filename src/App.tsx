@@ -6,21 +6,38 @@ import type {
 } from '../electron/shared-types';
 import {
   PRESET_SDR_SITES,
+  SDR_DIRECTORIES,
   detectAdapterType,
   getSdrAdapter,
   type Ft8Band,
   type SdrAdapterType,
+  type SdrSitePreset,
   type TuneResult,
 } from './adapters';
 import { DecodeTable } from './components/DecodeTable';
 import { TopBar } from './components/TopBar';
+import {
+  loadAdifIndex,
+  parseAdifText,
+  saveAdifIndex,
+  type AdifLogIndex,
+} from './utils/adif';
+import {
+  createCustomSite,
+  isSameSiteUrl,
+  loadCustomSites,
+  normalizeSiteUrl,
+  saveCustomSites,
+} from './utils/siteStore';
 import type { ElectronWebviewElement } from './vite-env';
 
 const MAX_RECORDS = 1000;
 
 export const App: React.FC = () => {
   const defaultSite = PRESET_SDR_SITES[0];
+  const [customSites, setCustomSites] = useState<SdrSitePreset[]>(() => loadCustomSites());
   const [currentUrl, setCurrentUrl] = useState(defaultSite.url);
+  const [currentPageTitle, setCurrentPageTitle] = useState(defaultSite.name);
   const [adapterType, setAdapterType] = useState<SdrAdapterType>(defaultSite.type);
   const [activeBandId, setActiveBandId] = useState<string | null>(null);
   const [webviewPreloadUrl, setWebviewPreloadUrl] = useState<string | null>(null);
@@ -28,7 +45,14 @@ export const App: React.FC = () => {
   const [audioMeter, setAudioMeter] = useState<AudioMeterPayload | null>(null);
   const [decoderStatus, setDecoderStatus] = useState<DecoderStatus | null>(null);
   const [records, setRecords] = useState<Ft8DecodeRecord[]>([]);
+  const [adifIndex, setAdifIndex] = useState<AdifLogIndex | null>(() => loadAdifIndex());
   const [tuneNote, setTuneNote] = useState<string>('就绪 — 请选择波段或在左侧页面启动音频');
+
+  // Site manager modal state
+  const [siteManagerOpen, setSiteManagerOpen] = useState(false);
+  const [newSiteName, setNewSiteName] = useState('');
+  const [newSiteUrl, setNewSiteUrl] = useState('');
+  const [newSiteType, setNewSiteType] = useState<SdrAdapterType>('websdr');
 
   // Split pane state
   const [leftPct, setLeftPct] = useState(62);
@@ -102,6 +126,107 @@ export const App: React.FC = () => {
       window.removeEventListener('mouseup', onUp);
     };
   }, [isDragging]);
+
+  // Track <webview> navigation & title so browsing websdr.org / kiwisdr directories updates URL & 1-click bookmark
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (!webview) return;
+
+    const onNavigate = (ev: Event) => {
+      const url = (ev as unknown as { url?: string }).url;
+      if (url && /^https?:\/\//i.test(url)) {
+        setCurrentUrl(url);
+        setAdapterType(detectAdapterType(url));
+        window.ft8Api?.resetLatencyCalibration();
+      }
+    };
+    const onTitleUpdated = (ev: Event) => {
+      const title = (ev as unknown as { title?: string }).title;
+      if (title && title.trim()) {
+        setCurrentPageTitle(title.trim());
+      }
+    };
+
+    webview.addEventListener('did-navigate', onNavigate);
+    webview.addEventListener('did-navigate-in-page', onNavigate);
+    webview.addEventListener('page-title-updated', onTitleUpdated);
+    return () => {
+      webview.removeEventListener('did-navigate', onNavigate);
+      webview.removeEventListener('did-navigate-in-page', onNavigate);
+      webview.removeEventListener('page-title-updated', onTitleUpdated);
+    };
+  }, [webviewPreloadUrl]);
+
+  const isCurrentBookmarked = customSites.some((s) => isSameSiteUrl(s.url, currentUrl));
+
+  const updateCustomSites = useCallback((next: SdrSitePreset[]) => {
+    setCustomSites(next);
+    saveCustomSites(next);
+  }, []);
+
+  const handleToggleBookmarkCurrent = useCallback(() => {
+    const liveUrl = webviewRef.current?.getURL?.() || currentUrl;
+    if (!liveUrl || !/^https?:\/\//i.test(liveUrl)) return;
+
+    const existing = customSites.find((s) => isSameSiteUrl(s.url, liveUrl));
+    if (existing) {
+      updateCustomSites(customSites.filter((s) => s.id !== existing.id));
+      setTuneNote(`已取消收藏：${existing.name}`);
+      return;
+    }
+
+    const site = createCustomSite({
+      name: currentPageTitle || liveUrl,
+      url: liveUrl,
+      type: detectAdapterType(liveUrl),
+    });
+    updateCustomSites([site, ...customSites]);
+    setTuneNote(`已一键收藏到下拉列表：${site.name}`);
+  }, [currentUrl, currentPageTitle, customSites, updateCustomSites]);
+
+  const handleAddCustomSite = (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeSiteUrl(newSiteUrl);
+    if (!normalized) return;
+    const site = createCustomSite({
+      name: newSiteName,
+      url: normalized,
+      type: newSiteType,
+    });
+    const deduped = customSites.filter((s) => !isSameSiteUrl(s.url, site.url));
+    updateCustomSites([site, ...deduped]);
+    setNewSiteName('');
+    setNewSiteUrl('');
+    setTuneNote(`已添加收藏站点：${site.name}`);
+  };
+
+  const handleDeleteCustomSite = useCallback(
+    (id: string) => {
+      updateCustomSites(customSites.filter((s) => s.id !== id));
+    },
+    [customSites, updateCustomSites]
+  );
+
+  const handleImportAdif = useCallback(async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseAdifText(text, file.name);
+      setAdifIndex(parsed);
+      saveAdifIndex(parsed);
+      setTuneNote(
+        `已导入 ADIF (${file.name})：${parsed.qsoCount} 条 QSO · ${parsed.workedDxcc.size} 个 DXCC · ${parsed.workedGrids.size} 个网格`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setTuneNote(`导入 ADIF 失败: ${msg}`);
+    }
+  }, []);
+
+  const handleClearAdif = useCallback(() => {
+    setAdifIndex(null);
+    saveAdifIndex(null);
+    setTuneNote('已清除已导入的 ADIF 日志');
+  }, []);
 
   const handleNavigate = useCallback((url: string, forcedType?: SdrAdapterType) => {
     setCurrentUrl(url);
@@ -242,6 +367,8 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <TopBar
         currentUrl={currentUrl}
+        customSites={customSites}
+        isCurrentBookmarked={isCurrentBookmarked}
         adapterType={adapterType}
         activeBandId={activeBandId}
         monitorEnabled={monitorEnabled}
@@ -249,6 +376,8 @@ export const App: React.FC = () => {
         decoderStatus={decoderStatus}
         onNavigate={handleNavigate}
         onReload={handleReload}
+        onToggleBookmarkCurrent={handleToggleBookmarkCurrent}
+        onOpenSiteManager={() => setSiteManagerOpen(true)}
         onSelectAdapterType={setAdapterType}
         onSelectBand={handleSelectBand}
         onToggleMonitor={handleToggleMonitor}
@@ -299,10 +428,119 @@ export const App: React.FC = () => {
           <DecodeTable
             records={records}
             decoderStatus={decoderStatus}
+            adifIndex={adifIndex}
+            activeBand={activeBandId}
+            onImportAdif={handleImportAdif}
+            onClearAdif={handleClearAdif}
             onClear={() => setRecords([])}
           />
         </section>
       </main>
+
+      {siteManagerOpen && (
+        <div className="modal-backdrop" onClick={() => setSiteManagerOpen(false)}>
+          <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3>SDR 站点收藏与官方目录</h3>
+              <button type="button" className="btn" onClick={() => setSiteManagerOpen(false)}>
+                关闭
+              </button>
+            </div>
+
+            <div className="dir-links-row">
+              {SDR_DIRECTORIES.map((dir) => (
+                <button
+                  key={dir.id}
+                  type="button"
+                  className="btn"
+                  title={dir.description}
+                  onClick={() => {
+                    handleNavigate(dir.url);
+                    setSiteManagerOpen(false);
+                  }}
+                >
+                  🌐 {dir.name}
+                </button>
+              ))}
+            </div>
+            <div className="hint-text">
+              提示：点开官方目录后，直接在左侧网页点击任意 WebSDR / KiwiSDR 站点，再点顶部「☆ 收藏」即可一键加入下拉清单。
+            </div>
+
+            <form className="add-site-form" onSubmit={handleAddCustomSite}>
+              <input
+                className="input"
+                placeholder="站点名称（如：JA1 WebSDR）"
+                value={newSiteName}
+                onChange={(e) => setNewSiteName(e.target.value)}
+              />
+              <input
+                className="input url-input"
+                placeholder="站点地址（如：http://xxx:8901/ 或 :8073/）"
+                value={newSiteUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewSiteUrl(val);
+                  if (val.trim()) {
+                    setNewSiteType(detectAdapterType(val));
+                  }
+                }}
+                required
+              />
+              <select
+                className="select"
+                value={newSiteType}
+                onChange={(e) => setNewSiteType(e.target.value as SdrAdapterType)}
+              >
+                <option value="websdr">WebSDR</option>
+                <option value="kiwisdr">KiwiSDR</option>
+              </select>
+              <button type="submit" className="btn btn-primary">
+                添加
+              </button>
+            </form>
+
+            <div className="saved-sites-list">
+              {customSites.length === 0 ? (
+                <div className="hint-text" style={{ padding: '12px 0', textAlign: 'center' }}>
+                  暂无自定义收藏站点，可在上方手动添加或在浏览任意站点时点击「☆ 收藏」。
+                </div>
+              ) : (
+                customSites.map((site) => (
+                  <div key={site.id} className="saved-site-item">
+                    <div className="saved-site-info">
+                      <div className="saved-site-name">
+                        <span>{site.name}</span>
+                        <span className="badge">{site.type === 'kiwisdr' ? 'KiwiSDR' : 'WebSDR'}</span>
+                      </div>
+                      <div className="saved-site-url">{site.url}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          handleNavigate(site.url, site.type);
+                          setSiteManagerOpen(false);
+                        }}
+                      >
+                        打开
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => handleDeleteCustomSite(site.id)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {settingsOpen && (
         <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>

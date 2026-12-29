@@ -57,3 +57,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.files }}
+          body: |
+            ## FT8 SDR Monitor
+
+            - **Windows**: 下载 `setup.exe`（安装版）或 `portable.exe`（免安装便携版），需本机已安装 WSJT-X。
+            - **macOS**: 下载 `.dmg` 并拖入「应用程序」文件夹。首次打开如系统提示「已损坏 / damaged」（因未做 Apple 付费公证），在终端执行一次：
+              ```bash
+              xattr -cr "/Applications/FT8 SDR Monitor.app"
+              ```

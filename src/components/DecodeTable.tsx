@@ -1,24 +1,85 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { DecoderStatus, Ft8DecodeRecord } from '../../electron/shared-types';
+import {
+  classifyFt8Decode,
+  type AdifLogIndex,
+  type Ft8MatchInfo,
+} from '../utils/adif';
 
 interface DecodeTableProps {
   records: Ft8DecodeRecord[];
   decoderStatus: DecoderStatus | null;
+  adifIndex: AdifLogIndex | null;
+  activeBand?: string | null;
+  onImportAdif: (file: File) => void;
+  onClearAdif: () => void;
   onClear: () => void;
 }
 
-export const DecodeTable: React.FC<DecodeTableProps> = ({ records, decoderStatus, onClear }) => {
+interface EnrichedRecord {
+  rec: Ft8DecodeRecord;
+  match: Ft8MatchInfo;
+}
+
+export const DecodeTable: React.FC<DecodeTableProps> = ({
+  records,
+  decoderStatus,
+  adifIndex,
+  activeBand,
+  onImportAdif,
+  onClearAdif,
+  onClear,
+}) => {
   const [autoScroll, setAutoScroll] = useState(true);
   const [cqOnly, setCqOnly] = useState(false);
+  const [newDxccOnly, setNewDxccOnly] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const visibleRecords = cqOnly ? records.filter((r) => r.isCq) : records;
-  const cqCount = records.reduce((acc, r) => acc + (r.isCq ? 1 : 0), 0);
+  const enriched: EnrichedRecord[] = useMemo(() => {
+    return records.map((rec) => ({
+      rec,
+      match: classifyFt8Decode(rec.message, rec.band || activeBand || undefined, adifIndex),
+    }));
+  }, [records, adifIndex, activeBand]);
+
+  const visibleRecords = useMemo(() => {
+    return enriched.filter(({ rec, match }) => {
+      if (cqOnly && !rec.isCq) return false;
+      if (newDxccOnly && match.highlight !== 'atno' && match.highlight !== 'new-dxcc-band') {
+        return false;
+      }
+      return true;
+    });
+  }, [enriched, cqOnly, newDxccOnly]);
+
+  const cqCount = useMemo(() => records.reduce((acc, r) => acc + (r.isCq ? 1 : 0), 0), [records]);
+  const atnoCount = useMemo(
+    () => enriched.reduce((acc, e) => acc + (e.match.highlight === 'atno' ? 1 : 0), 0),
+    [enriched]
+  );
 
   useEffect(() => {
     if (!autoScroll || !containerRef.current) return;
     containerRef.current.scrollTop = containerRef.current.scrollHeight;
   }, [visibleRecords.length, autoScroll]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onImportAdif(file);
+    }
+    e.target.value = '';
+  };
+
+  const getRowClass = (rec: Ft8DecodeRecord, match: Ft8MatchInfo): string | undefined => {
+    if (match.highlight === 'atno') return 'row-atno';
+    if (match.highlight === 'new-dxcc-band') return 'row-new-dxcc-band';
+    if (match.highlight === 'new-grid') return 'row-new-grid';
+    if (match.highlight === 'b4') return 'row-b4';
+    if (rec.isCq) return 'row-cq';
+    return undefined;
+  };
 
   return (
     <>
@@ -27,9 +88,55 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({ records, decoderStatus
           <span>FT8 实时解码</span>
           <span className="badge">{records.length} 条</span>
           <span className="badge badge-cq">CQ {cqCount}</span>
+          {adifIndex && (
+            <span className="badge badge-atno" title="基于已导入 ADIF 识别的全新 DXCC (ATNO)">
+              ATNO {atnoCount}
+            </span>
+          )}
         </div>
 
         <div className="decode-actions">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".adi,.adif,.ADI,.ADIF,.txt"
+            style={{ display: 'none' }}
+            onChange={handleFileChange}
+          />
+
+          {adifIndex ? (
+            <span
+              className="adif-pill"
+              title={`已导入日志: ${adifIndex.fileName}\nQSO: ${adifIndex.qsoCount} · 呼号: ${adifIndex.workedCalls.size} · DXCC: ${adifIndex.workedDxcc.size} · 网格: ${adifIndex.workedGrids.size}`}
+            >
+              <button
+                type="button"
+                className="adif-pill-btn"
+                onClick={() => fileInputRef.current?.click()}
+                title="点击更换 ADIF 日志文件"
+              >
+                ADIF: {adifIndex.workedDxcc.size} DXCC / {adifIndex.qsoCount}
+              </button>
+              <button
+                type="button"
+                className="adif-pill-clear"
+                onClick={onClearAdif}
+                title="移除已导入的 ADIF 日志"
+              >
+                ×
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="band-btn"
+              onClick={() => fileInputRef.current?.click()}
+              title="导入 WSJT-X / LoTW / QRZ 导出的 .adi / .adif 日志，自动高亮 ATNO、新波段 DXCC、新网格与 B4"
+            >
+              导入 ADIF
+            </button>
+          )}
+
           <button
             type="button"
             className={`band-btn ${cqOnly ? 'active' : ''}`}
@@ -37,6 +144,18 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({ records, decoderStatus
           >
             仅看 CQ
           </button>
+
+          {adifIndex && (
+            <button
+              type="button"
+              className={`band-btn ${newDxccOnly ? 'active-atno' : ''}`}
+              onClick={() => setNewDxccOnly((v) => !v)}
+              title="仅显示 ATNO（从未通联过的 DXCC）与当前波段新 DXCC"
+            >
+              仅看 ATNO
+            </button>
+          )}
+
           <button
             type="button"
             className={`band-btn ${autoScroll ? 'active' : ''}`}
@@ -57,9 +176,14 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({ records, decoderStatus
       <div className="decode-table-wrap" ref={containerRef}>
         {visibleRecords.length === 0 ? (
           <div className="empty-state">
-            <div>等待下一个 UTC 15 秒周期解码...</div>
+            <div>
+              {records.length === 0
+                ? '等待下一个 UTC 15 秒周期解码...'
+                : '当前筛选条件下暂无匹配记录'}
+            </div>
             <div>
               提示：请确保左侧 SDR 网页已点击启动音频（顶部 AF 电平表有波动），并处于 FT8 频率与 USB 模式。
+              {!adifIndex && ' 可点击右上角「导入 ADIF」启用 ATNO / 新 DXCC / 新网格高亮。'}
             </div>
           </div>
         ) : (
@@ -71,16 +195,23 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({ records, decoderStatus
                 <th style={{ textAlign: 'right' }}>DT</th>
                 <th style={{ textAlign: 'right' }}>Freq</th>
                 <th>Message</th>
+                <th>DXCC</th>
               </tr>
             </thead>
             <tbody>
-              {visibleRecords.map((rec) => (
-                <tr key={rec.id} className={rec.isCq ? 'row-cq' : undefined}>
+              {visibleRecords.map(({ rec, match }) => (
+                <tr key={rec.id} className={getRowClass(rec, match)}>
                   <td className="col-utc">{rec.utc}</td>
                   <td className="col-db">{rec.db >= 0 ? `+${rec.db}` : rec.db}</td>
                   <td className="col-dt">{rec.dt.toFixed(1)}</td>
                   <td className="col-freq">{rec.freq}</td>
-                  <td className="col-msg">{rec.message}</td>
+                  <td className="col-msg">
+                    <span>{rec.message}</span>
+                    {match.badge && (
+                      <span className={`tag-pill tag-${match.highlight}`}>{match.badge}</span>
+                    )}
+                  </td>
+                  <td className="col-dxcc">{match.dxcc?.name || ''}</td>
                 </tr>
               ))}
             </tbody>

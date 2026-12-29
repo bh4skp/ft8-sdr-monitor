@@ -6,7 +6,36 @@ export interface SdrSitePreset {
   url: string;
   type: SdrAdapterType;
   region: string;
+  isCustom?: boolean;
 }
+
+export interface SdrDirectoryLink {
+  id: string;
+  name: string;
+  url: string;
+  description: string;
+}
+
+export const SDR_DIRECTORIES: SdrDirectoryLink[] = [
+  {
+    id: 'dir-websdr-org',
+    name: 'WebSDR 官方目录 (websdr.org)',
+    url: 'http://websdr.org/',
+    description: '全球 PA3FWM WebSDR 官方实时列表',
+  },
+  {
+    id: 'dir-kiwisdr-map',
+    name: 'KiwiSDR 全球地图 (rx.linkfanel.net)',
+    url: 'http://rx.linkfanel.net/',
+    description: '按地理位置浏览全球 KiwiSDR 与 WebSDR',
+  },
+  {
+    id: 'dir-kiwisdr-public',
+    name: 'KiwiSDR 官方列表 (kiwisdr.com/public)',
+    url: 'http://kiwisdr.com/public/',
+    description: 'KiwiSDR 官方公开接收机目录',
+  },
+];
 
 export interface Ft8Band {
   id: string;

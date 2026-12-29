@@ -69,6 +69,13 @@ function createWindow(): void {
     wc.on('destroyed', () => {
       attachedWebviews.delete(wc);
     });
+    // Keep target="_blank" links from websdr.org / kiwisdr.com directories inside the same webview
+    wc.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) {
+        void wc.loadURL(url);
+      }
+      return { action: 'deny' };
+    });
     wc.on('console-message', (_e, _level, message) => {
       if (message.startsWith('[ft8-preload]')) {
         console.log(message);
