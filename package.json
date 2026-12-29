@@ -2,6 +2,7 @@
   "name": "ft8-sdr-monitor",
   "version": "0.1.0",
   "description": "Cross-platform (Windows & macOS) Electron app for WebSDR/KiwiSDR silent audio capture and local WSJT-X jt9 FT8 decoding",
+  "author": "FT8 SDR Monitor",
   "private": true,
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -10,10 +11,10 @@
     "build:electron": "node scripts/build-electron.mjs",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
-    "dist:win": "npm run build && electron-builder --win nsis portable --x64",
-    "dist:win-portable": "npm run build && electron-builder --win portable --x64",
-    "dist:win-from-mac": "npm run build && electron-builder --win portable --x64 -c.win.signAndEditExecutable=false",
-    "dist:mac": "npm run build && electron-builder --mac dmg"
+    "dist:win": "npm run build && electron-builder --win nsis portable --x64 --publish never",
+    "dist:win-portable": "npm run build && electron-builder --win portable --x64 --publish never",
+    "dist:win-from-mac": "npm run build && electron-builder --win portable --x64 --publish never -c.win.signAndEditExecutable=false",
+    "dist:mac": "npm run build && electron-builder --mac dmg --publish never"
   },
   "build": {
     "appId": "com.ft8sdrmonitor.app",
