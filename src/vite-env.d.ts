@@ -10,6 +10,10 @@ export interface ElectronWebviewElement extends HTMLElement {
   loadURL: (url: string) => Promise<void>;
   getURL: () => string;
   executeJavaScript: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>;
+  sendInputEvent: (event: {
+    type: 'keyDown' | 'keyUp' | 'char';
+    keyCode: string;
+  }) => void;
   openDevTools: () => void;
 }
 

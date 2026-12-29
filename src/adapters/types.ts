@@ -46,6 +46,7 @@ export interface Ft8Band {
 export interface TuneResult {
   ok: boolean;
   method: string;
+  needsEnterKey?: boolean;
   needsUrlFallback?: boolean;
   fallbackUrl?: string;
 }

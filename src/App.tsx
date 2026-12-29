@@ -54,8 +54,8 @@ export const App: React.FC = () => {
   const [newSiteUrl, setNewSiteUrl] = useState('');
   const [newSiteType, setNewSiteType] = useState<SdrAdapterType>('websdr');
 
-  // Split pane state
-  const [leftPct, setLeftPct] = useState(62);
+  // Split pane state (50/50 default so right-hand decode table has generous space)
+  const [leftPct, setLeftPct] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
@@ -115,7 +115,7 @@ export const App: React.FC = () => {
       if (!container) return;
       const rect = container.getBoundingClientRect();
       const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      setLeftPct(Math.max(30, Math.min(78, pct)));
+      setLeftPct(Math.max(25, Math.min(75, pct)));
     };
     const onUp = () => setIsDragging(false);
 
@@ -302,7 +302,17 @@ export const App: React.FC = () => {
         };
 
         if (result.ok) {
-          setTuneNote(`已调谐 ${band.label} (${band.freqKhz} kHz USB) · ${result.method}`);
+          if (result.needsEnterKey && typeof webview.sendInputEvent === 'function') {
+            // Send a genuine browser Enter key to confirm frequency/band change on WebSDR/KiwiSDR
+            try {
+              webview.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+              webview.sendInputEvent({ type: 'char', keyCode: 'Return' });
+              webview.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+            } catch {
+              // Ignore if webview cannot accept input event
+            }
+          }
+          setTuneNote(`已调谐 ${band.label} (${band.freqKhz} kHz USB-wide) · ${result.method}`);
           return;
         }
 

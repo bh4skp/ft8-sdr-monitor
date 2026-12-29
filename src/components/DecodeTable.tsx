@@ -21,6 +21,39 @@ interface EnrichedRecord {
   match: Ft8MatchInfo;
 }
 
+function buildWildcardMatcher(rawQuery: string): ((rec: Ft8DecodeRecord, match: Ft8MatchInfo) => boolean) | null {
+  const q = rawQuery.trim().toUpperCase();
+  if (!q) return null;
+
+  const hasWildcard = q.includes('*') || q.includes('?');
+  if (!hasWildcard) {
+    return (rec, match) => {
+      if (match.call && match.call.toUpperCase().includes(q)) return true;
+      if (rec.message.toUpperCase().includes(q)) return true;
+      if (match.dxcc && match.dxcc.name.toUpperCase().includes(q)) return true;
+      return false;
+    };
+  }
+
+  const escaped = q
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  const tokenRe = new RegExp(`^${escaped}$`, 'i');
+
+  return (rec, match) => {
+    if (match.call && tokenRe.test(match.call)) return true;
+    // Also test every whitespace token in the FT8 message (covers both caller & callee callsigns)
+    const tokens = rec.message.trim().split(/\s+/);
+    for (const tok of tokens) {
+      const clean = tok.replace(/^<|>$/g, '');
+      if (tokenRe.test(clean)) return true;
+    }
+    if (match.dxcc && tokenRe.test(match.dxcc.name)) return true;
+    return false;
+  };
+}
+
 export const DecodeTable: React.FC<DecodeTableProps> = ({
   records,
   decoderStatus,
@@ -33,6 +66,7 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({
   const [autoScroll, setAutoScroll] = useState(true);
   const [cqOnly, setCqOnly] = useState(false);
   const [newDxccOnly, setNewDxccOnly] = useState(false);
+  const [callFilter, setCallFilter] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -43,15 +77,20 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({
     }));
   }, [records, adifIndex, activeBand]);
 
+  const filterMatcher = useMemo(() => buildWildcardMatcher(callFilter), [callFilter]);
+
   const visibleRecords = useMemo(() => {
     return enriched.filter(({ rec, match }) => {
       if (cqOnly && !rec.isCq) return false;
       if (newDxccOnly && match.highlight !== 'atno' && match.highlight !== 'new-dxcc-band') {
         return false;
       }
+      if (filterMatcher && !filterMatcher(rec, match)) {
+        return false;
+      }
       return true;
     });
-  }, [enriched, cqOnly, newDxccOnly]);
+  }, [enriched, cqOnly, newDxccOnly, filterMatcher]);
 
   const cqCount = useMemo(() => records.reduce((acc, r) => acc + (r.isCq ? 1 : 0), 0), [records]);
   const atnoCount = useMemo(
@@ -172,6 +211,31 @@ export const DecodeTable: React.FC<DecodeTableProps> = ({
       {decoderStatus?.lastError && (
         <div className="error-banner">{decoderStatus.lastError}</div>
       )}
+
+      <div className="decode-filter-bar">
+        <input
+          className="input decode-filter-input"
+          type="text"
+          value={callFilter}
+          onChange={(e) => setCallFilter(e.target.value)}
+          placeholder="呼号 / DXCC 筛选（支持通配符 * ?，例如 JA*、BH4*、*SKP、B?4*）"
+        />
+        {callFilter && (
+          <>
+            <span className="filter-count">
+              匹配 {visibleRecords.length} / {records.length}
+            </span>
+            <button
+              type="button"
+              className="band-btn"
+              onClick={() => setCallFilter('')}
+              title="清除呼号筛选"
+            >
+              清除
+            </button>
+          </>
+        )}
+      </div>
 
       <div className="decode-table-wrap" ref={containerRef}>
         {visibleRecords.length === 0 ? (

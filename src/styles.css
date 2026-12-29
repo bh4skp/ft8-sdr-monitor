@@ -87,7 +87,7 @@ body,
 }
 
 .site-select {
-  max-width: 240px;
+  max-width: 205px;
 }
 
 .btn-bookmarked {
@@ -99,13 +99,15 @@ body,
 .url-form {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: 1;
-  min-width: 240px;
+  gap: 5px;
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 520px;
 }
 
 .url-input {
   flex: 1;
+  min-width: 110px;
   font-family: var(--mono);
   font-size: 12px;
 }
@@ -373,7 +375,31 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.decode-filter-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #0d1526;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.decode-filter-input {
+  flex: 1;
+  height: 26px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.filter-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .decode-title {
