@@ -87,7 +87,6 @@ export const kiwisdrAdapter: SdrAdapter = {
           actions.push('dom-err:' + String(e));
         }
       } else {
-        setTimeout(clickUsbMode, 200);
         return { ok: true, needsEnterKey: false, method: actions.join(' + ') };
       }
 

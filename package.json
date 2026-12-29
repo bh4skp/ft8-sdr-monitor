@@ -1,6 +1,6 @@
 {
   "name": "ft8-sdr-monitor",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Cross-platform (Windows & macOS) Electron app for WebSDR/KiwiSDR silent audio capture and local WSJT-X jt9 FT8 decoding",
   "author": "FT8 SDR Monitor",
   "private": true,
@@ -19,13 +19,16 @@
   "build": {
     "appId": "com.ft8sdrmonitor.app",
     "productName": "FT8 SDR Monitor",
+    "compression": "maximum",
+    "electronLanguages": ["en", "zh_CN"],
     "directories": {
       "output": "release"
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*",
-      "package.json"
+      "dist-electron/**/*.cjs",
+      "package.json",
+      "!node_modules/**/*"
     ],
     "win": {
       "target": [

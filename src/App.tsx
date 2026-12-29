@@ -303,8 +303,9 @@ export const App: React.FC = () => {
 
         if (result.ok) {
           if (result.needsEnterKey && typeof webview.sendInputEvent === 'function') {
-            // Send a genuine browser Enter key to confirm frequency/band change on WebSDR/KiwiSDR
+            // Focus the webview host first so Chromium routes Return to the focused frequency input
             try {
+              webview.focus();
               webview.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
               webview.sendInputEvent({ type: 'char', keyCode: 'Return' });
               webview.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });

@@ -2,8 +2,8 @@ import type { SdrAdapter } from './types';
 
 /**
  * Adapter for classic PA3FWM WebSDR sites (e.g. KFS, Northern Utah, Twente).
- * Tunes frequency via both JS API and the frequency input box (+ Enter confirmation),
- * and selects USB-wide mode (falling back to USB + 100-3100 Hz passband).
+ * Uses cross-band PA3FWM APIs (setfreqif / bandinfo+setband+setfreq), form onsubmit,
+ * DOM input + Enter fallback, and automatically selects USB-wide mode.
  */
 export const websdrAdapter: SdrAdapter = {
   type: 'websdr',
@@ -34,12 +34,14 @@ export const websdrAdapter: SdrAdapter = {
         }
       } catch (_) {}
 
-      const findButton = (matcher) => {
+      const findClickable = (matcher) => {
         const els = Array.from(
-          document.querySelectorAll('button, input[type="button"], input[type="submit"], a.button')
+          document.querySelectorAll(
+            'button, input[type="button"], input[type="submit"], a[onclick], span[onclick], div[onclick]'
+          )
         );
         return els.find((el) => {
-          const txt = (el.textContent || el.value || '').trim();
+          const txt = (el.textContent || el.value || el.getAttribute('title') || '').trim();
           return matcher(txt);
         });
       };
@@ -47,18 +49,21 @@ export const websdrAdapter: SdrAdapter = {
       const selectUsbWide = () => {
         try {
           // Prefer explicit "USB-wide" / "USBw" button if the WebSDR provides one
-          const usbWideBtn = findButton((t) => /^usb[\s_-]*wide$|^usbw$/i.test(t));
+          const usbWideBtn = findClickable((t) => /usb[\s_-]*wide|^usbw$/i.test(t));
           if (usbWideBtn) {
             usbWideBtn.click();
             actions.push('click(' + (usbWideBtn.textContent || usbWideBtn.value || 'USB-wide').trim() + ')');
             return;
           }
 
-          if (typeof window.setmode === 'function') {
+          if (typeof window.set_mode === 'function') {
+            window.set_mode('usb');
+            actions.push("set_mode('usb')");
+          } else if (typeof window.setmode === 'function') {
             window.setmode('usb');
             actions.push("setmode('usb')");
           } else {
-            const usbBtn = findButton((t) => /^usb$/i.test(t));
+            const usbBtn = findClickable((t) => /^usb$/i.test(t));
             if (usbBtn) {
               usbBtn.click();
               actions.push('click(USB)');
@@ -79,29 +84,50 @@ export const websdrAdapter: SdrAdapter = {
         }
       };
 
-      // 1. Primary path: PA3FWM global JS functions
+      // 1. Primary path: Switch band first (if multi-band), then tune via setfreqif / setfreq
       let tunedByJs = false;
       try {
+        if (Array.isArray(window.bandinfo) && typeof window.setband === 'function') {
+          const matchIdx = window.bandinfo.findIndex((b) => {
+            if (!b) return false;
+            if (typeof b.minfreq === 'number' && typeof b.maxfreq === 'number') {
+              return targetFreq >= b.minfreq && targetFreq <= b.maxfreq;
+            }
+            if (typeof b.centerfreq === 'number' && typeof b.span === 'number') {
+              return targetFreq >= b.centerfreq - b.span / 2 && targetFreq <= b.centerfreq + b.span / 2;
+            }
+            return false;
+          });
+          if (matchIdx >= 0) {
+            window.setband(matchIdx);
+            actions.push('setband(' + matchIdx + ')');
+          }
+        }
+
+        if (typeof window.setfreqif === 'function') {
+          window.setfreqif(targetFreq);
+          actions.push('setfreqif(' + targetFreq + ')');
+          tunedByJs = true;
+        }
+
         if (typeof window.setfreq === 'function') {
           window.setfreq(targetFreq);
           actions.push('setfreq(' + targetFreq + ')');
-          tunedByJs = true;
-        } else if (typeof window.setfreqif === 'function') {
-          window.setfreqif(targetFreq);
-          actions.push('setfreqif(' + targetFreq + ')');
           tunedByJs = true;
         }
       } catch (e) {
         actions.push('js-err:' + String(e));
       }
 
-      // 2. Also update the frequency <input> and confirm with Enter (needed on multi-band WebSDRs)
+      // 2. Also update the frequency <input> and submit its form / Enter handler
       let tunedByDom = false;
       try {
         const freqInput =
+          (document.freqform && document.freqform.frequency) ||
           document.querySelector('input[name="frequency"]') ||
           document.querySelector('input#freq') ||
           document.querySelector('input#frequency') ||
+          document.querySelector('input[name="freq"]') ||
           document.querySelector('input[type="text"][size="7"]') ||
           document.querySelector('input[type="text"][size="8"]');
 
@@ -111,17 +137,31 @@ export const websdrAdapter: SdrAdapter = {
           freqInput.dispatchEvent(new Event('input', { bubbles: true }));
           freqInput.dispatchEvent(new Event('change', { bubbles: true }));
 
-          const enterInit = {
-            key: 'Enter',
-            code: 'Enter',
-            keyCode: 13,
-            which: 13,
-            bubbles: true,
-            cancelable: true,
-          };
-          freqInput.dispatchEvent(new KeyboardEvent('keydown', enterInit));
-          freqInput.dispatchEvent(new KeyboardEvent('keypress', enterInit));
-          freqInput.dispatchEvent(new KeyboardEvent('keyup', enterInit));
+          // Classic PA3FWM binds frequency submission to form.onsubmit
+          const form = freqInput.form;
+          let submittedForm = false;
+          if (form && typeof form.onsubmit === 'function') {
+            try {
+              form.onsubmit(new Event('submit', { bubbles: true, cancelable: true }));
+              actions.push('form.onsubmit()');
+              submittedForm = true;
+            } catch (_) {}
+          }
+
+          if (!submittedForm) {
+            const enterInit = {
+              key: 'Enter',
+              code: 'Enter',
+              keyCode: 13,
+              which: 13,
+              bubbles: true,
+              cancelable: true,
+            };
+            freqInput.dispatchEvent(new KeyboardEvent('keydown', enterInit));
+            freqInput.dispatchEvent(new KeyboardEvent('keypress', enterInit));
+            freqInput.dispatchEvent(new KeyboardEvent('keyup', enterInit));
+            needsEnterKey = true;
+          }
 
           if (typeof freqInput.onchange === 'function') {
             try {
@@ -129,9 +169,8 @@ export const websdrAdapter: SdrAdapter = {
             } catch (_) {}
           }
 
-          needsEnterKey = true;
           tunedByDom = true;
-          actions.push('dom-freq+enter(' + targetFreq + ')');
+          actions.push('dom-freq(' + targetFreq + ')');
         }
       } catch (e) {
         actions.push('dom-err:' + String(e));
@@ -139,8 +178,8 @@ export const websdrAdapter: SdrAdapter = {
 
       // 3. Apply USB-wide right away AND retry after band switch settles
       selectUsbWide();
-      setTimeout(selectUsbWide, 280);
-      setTimeout(selectUsbWide, 650);
+      setTimeout(selectUsbWide, 300);
+      setTimeout(selectUsbWide, 700);
 
       if (tunedByJs || tunedByDom) {
         return { ok: true, needsEnterKey, method: actions.join(' + ') };
