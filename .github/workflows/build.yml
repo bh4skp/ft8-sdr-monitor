@@ -19,7 +19,7 @@ jobs:
             artifact_name: ft8-sdr-monitor-windows
             files: |
               release/*.exe
-          - os: macos-14
+          - os: macos-15-intel
             script: npm run dist:mac
             artifact_name: ft8-sdr-monitor-macos
             files: |
