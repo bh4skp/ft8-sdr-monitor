@@ -412,6 +412,16 @@ import { ipcRenderer } from 'electron';
 
   console.log('[ft8-preload] Audio hook installed on', window.location.href);
 
+  // Auto-resume AudioContext if Chromium or the page suspends it unexpectedly
+  window.setInterval(() => {
+    for (const tap of activeTaps) {
+      const ctx = tap.ctx as AudioContext;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
+    }
+  }, 3000);
+
   // Sync monitoring state with main process
   ipcRenderer.on('audio:set-monitor', (_event, enabled: boolean) => {
     applyMonitorState(Boolean(enabled));

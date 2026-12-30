@@ -14,6 +14,18 @@ export interface AudioMeterPayload {
   active: boolean;
   captureMode: 'worklet' | 'script-processor' | 'none';
   timestamp: number;
+  dropoutCount15s: number;
+  dropoutMs15s: number;
+  healthPct: number;
+  stalledSec: number;
+}
+
+export type ProxyMode = 'system' | 'direct' | 'custom';
+
+export interface ProxyConfig {
+  mode: ProxyMode;
+  proxyRules: string;
+  proxyBypassRules?: string;
 }
 
 export interface Ft8DecodeRecord {

@@ -3,8 +3,11 @@ import type {
   AudioMeterPayload,
   DecoderStatus,
   Ft8DecodeRecord,
+  ProxyConfig,
+  ProxyMode,
 } from '../electron/shared-types';
 import {
+  FT8_BANDS,
   PRESET_SDR_SITES,
   SDR_DIRECTORIES,
   detectAdapterType,
@@ -32,6 +35,31 @@ import {
 import type { ElectronWebviewElement } from './vite-env';
 
 const MAX_RECORDS = 1000;
+const WATCHDOG_STORAGE_KEY = 'ft8_watchdog_config_v1';
+
+interface WatchdogPrefs {
+  autoReconnect: boolean;
+  thresholdSec: number;
+}
+
+function loadWatchdogPrefs(): WatchdogPrefs {
+  try {
+    const raw = localStorage.getItem(WATCHDOG_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<WatchdogPrefs>;
+      return {
+        autoReconnect: parsed.autoReconnect !== false,
+        thresholdSec:
+          typeof parsed.thresholdSec === 'number' && parsed.thresholdSec >= 10 && parsed.thresholdSec <= 120
+            ? Math.round(parsed.thresholdSec)
+            : 25,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { autoReconnect: true, thresholdSec: 25 };
+}
 
 export const App: React.FC = () => {
   const defaultSite = PRESET_SDR_SITES[0];
@@ -70,12 +98,34 @@ export const App: React.FC = () => {
   const [delaySecInput, setDelaySecInput] = useState('2.0');
   const [autoDelayInput, setAutoDelayInput] = useState(true);
 
+  // Proxy & stream watchdog state
+  const [proxyConfig, setProxyConfig] = useState<ProxyConfig>({
+    mode: 'system',
+    proxyRules: '',
+  });
+  const [proxyModeInput, setProxyModeInput] = useState<ProxyMode>('system');
+  const [proxyRulesInput, setProxyRulesInput] = useState('');
+  const [watchdogPrefs, setWatchdogPrefs] = useState<WatchdogPrefs>(() => loadWatchdogPrefs());
+  const [autoReconnectInput, setAutoReconnectInput] = useState(() => loadWatchdogPrefs().autoReconnect);
+  const [reconnectSecInput, setReconnectSecInput] = useState(() => String(loadWatchdogPrefs().thresholdSec));
+
+  const pendingRestoreBandRef = useRef<Ft8Band | null>(null);
+  const lastReconnectAtRef = useRef<number>(0);
+
   useEffect(() => {
     const api = window.ft8Api;
     if (!api) return;
 
     api.getWebviewPreloadPath().then(setWebviewPreloadUrl).catch(() => {});
     api.getMonitorState().then(setMonitorEnabled).catch(() => {});
+    api
+      .getProxyConfig()
+      .then((cfg) => {
+        setProxyConfig(cfg);
+        setProxyModeInput(cfg.mode);
+        setProxyRulesInput(cfg.proxyRules);
+      })
+      .catch(() => {});
     api
       .getDecoderStatus()
       .then((status) => {
@@ -281,8 +331,12 @@ export const App: React.FC = () => {
       setDelaySecInput((decoderStatus.delayMs / 1000).toFixed(2));
       setAutoDelayInput(decoderStatus.autoDelay);
     }
+    setProxyModeInput(proxyConfig.mode);
+    setProxyRulesInput(proxyConfig.proxyRules);
+    setAutoReconnectInput(watchdogPrefs.autoReconnect);
+    setReconnectSecInput(String(watchdogPrefs.thresholdSec));
     setSettingsOpen(true);
-  }, [decoderStatus]);
+  }, [decoderStatus, proxyConfig, watchdogPrefs]);
 
   const handleSelectBand = useCallback(
     async (band: Ft8Band) => {
@@ -339,6 +393,51 @@ export const App: React.FC = () => {
     [adapterType, currentUrl]
   );
 
+  // Restore active FT8 band automatically after watchdog auto-reconnect or proxy change reload
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (!webview) return;
+
+    let restoreTimer: number | null = null;
+    const onFinishLoad = () => {
+      const band = pendingRestoreBandRef.current;
+      if (!band) return;
+      pendingRestoreBandRef.current = null;
+      restoreTimer = window.setTimeout(() => {
+        void handleSelectBand(band);
+      }, 1800);
+    };
+
+    webview.addEventListener('did-finish-load', onFinishLoad);
+    return () => {
+      webview.removeEventListener('did-finish-load', onFinishLoad);
+      if (restoreTimer !== null) {
+        window.clearTimeout(restoreTimer);
+      }
+    };
+  }, [webviewPreloadUrl, handleSelectBand]);
+
+  // Stream stall watchdog: auto-reload SDR and restore band if audio stays stalled
+  useEffect(() => {
+    if (!watchdogPrefs.autoReconnect) return;
+    if (!audioMeter || audioMeter.stalledSec < watchdogPrefs.thresholdSec) return;
+
+    const now = Date.now();
+    if (now - lastReconnectAtRef.current < 35000) return;
+    lastReconnectAtRef.current = now;
+
+    if (activeBandId) {
+      pendingRestoreBandRef.current = FT8_BANDS.find((b) => b.id === activeBandId) || null;
+    }
+    window.ft8Api?.resetLatencyCalibration();
+    webviewRef.current?.reload();
+    setTuneNote(
+      `检测到音频连续断流 ${audioMeter.stalledSec.toFixed(0)}s，正在自动重连${
+        activeBandId ? `并恢复 ${activeBandId}` : ''
+      }...`
+    );
+  }, [audioMeter, watchdogPrefs.autoReconnect, watchdogPrefs.thresholdSec, activeBandId]);
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const api = window.ft8Api;
@@ -355,6 +454,46 @@ export const App: React.FC = () => {
       delayMs: Number.isFinite(parsedDelaySec) ? Math.round(parsedDelaySec * 1000) : undefined,
     });
     setDecoderStatus(updated);
+
+    // Save watchdog preferences
+    const parsedReconnectSec = Number.parseInt(reconnectSecInput, 10);
+    const nextWatchdog: WatchdogPrefs = {
+      autoReconnect: autoReconnectInput,
+      thresholdSec: Number.isFinite(parsedReconnectSec)
+        ? Math.max(10, Math.min(120, parsedReconnectSec))
+        : 25,
+    };
+    setWatchdogPrefs(nextWatchdog);
+    try {
+      localStorage.setItem(WATCHDOG_STORAGE_KEY, JSON.stringify(nextWatchdog));
+    } catch {
+      // Ignore
+    }
+
+    // Apply proxy config if changed
+    const nextProxy: ProxyConfig = {
+      mode: proxyModeInput,
+      proxyRules: proxyRulesInput.trim(),
+    };
+    const proxyChanged =
+      nextProxy.mode !== proxyConfig.mode || nextProxy.proxyRules !== proxyConfig.proxyRules;
+    if (proxyChanged) {
+      const applied = await api.setProxyConfig(nextProxy);
+      setProxyConfig(applied);
+      window.ft8Api?.resetLatencyCalibration();
+      if (activeBandId) {
+        pendingRestoreBandRef.current = FT8_BANDS.find((b) => b.id === activeBandId) || null;
+      }
+      webviewRef.current?.reload();
+      setTuneNote(
+        applied.mode === 'custom' && applied.proxyRules
+          ? `已切换代理 (${applied.proxyRules}) 并重新加载 SDR`
+          : applied.mode === 'direct'
+            ? '已切换为直连模式并重新加载 SDR'
+            : '已切换为跟随系统代理并重新加载 SDR'
+      );
+    }
+
     setSettingsOpen(false);
   };
 
@@ -607,6 +746,53 @@ export const App: React.FC = () => {
                   />
                   实时自动矫正
                 </label>
+              </div>
+            </label>
+            <label className="field-label">
+              网络代理（海外 WebSDR 丢包/断流时建议开启，立即生效并重连）
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <select
+                  className="select"
+                  value={proxyModeInput}
+                  onChange={(e) => setProxyModeInput(e.target.value as ProxyMode)}
+                >
+                  <option value="system">跟随系统代理（推荐）</option>
+                  <option value="direct">直连（不用代理）</option>
+                  <option value="custom">手动指定代理</option>
+                </select>
+                {proxyModeInput === 'custom' && (
+                  <input
+                    className="input url-input"
+                    value={proxyRulesInput}
+                    onChange={(e) => setProxyRulesInput(e.target.value)}
+                    placeholder="例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                  />
+                )}
+              </div>
+            </label>
+            <label className="field-label">
+              断流自动重连看门狗（持续断流后自动刷新并恢复当前波段）
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#e2e8f0' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoReconnectInput}
+                    onChange={(e) => setAutoReconnectInput(e.target.checked)}
+                  />
+                  启用自动重连
+                </label>
+                <span style={{ color: '#94a3b8' }}>断流超过</span>
+                <input
+                  className="input"
+                  style={{ width: 68 }}
+                  type="number"
+                  min="10"
+                  max="120"
+                  value={reconnectSecInput}
+                  onChange={(e) => setReconnectSecInput(e.target.value)}
+                  disabled={!autoReconnectInput}
+                />
+                <span style={{ color: '#94a3b8' }}>秒触发</span>
               </div>
             </label>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>

@@ -310,6 +310,43 @@ export const TopBar: React.FC<TopBarProps> = ({
                 : '无音频流'}
             </span>
           </div>
+
+          {audioMeter && (
+            <button
+              type="button"
+              className={`widget-box health-widget ${
+                audioMeter.stalledSec >= 4
+                  ? 'health-err'
+                  : audioMeter.dropoutCount15s > 0
+                    ? 'health-warn'
+                    : 'health-ok'
+              }`}
+              onClick={onOpenSettings}
+              title={[
+                `近15秒音频流健康度: ${audioMeter.healthPct}%`,
+                `卡顿次数: ${audioMeter.dropoutCount15s} 次（累计中断 ${(audioMeter.dropoutMs15s / 1000).toFixed(1)}s）`,
+                audioMeter.stalledSec >= 2 ? `当前连续断流: ${audioMeter.stalledSec.toFixed(1)}s` : '当前音频流连续正常',
+                '点击可配置网络代理或断流自动重连',
+              ].join('\n')}
+            >
+              <span
+                className={`status-dot ${
+                  audioMeter.stalledSec >= 4
+                    ? 'err'
+                    : audioMeter.dropoutCount15s > 0
+                      ? 'busy'
+                      : 'ok'
+                }`}
+              />
+              <span className="widget-label">
+                {audioMeter.stalledSec >= 4
+                  ? `断流 ${audioMeter.stalledSec.toFixed(0)}s`
+                  : audioMeter.dropoutCount15s > 0
+                    ? `卡顿 ${audioMeter.dropoutCount15s}次 (-${(audioMeter.dropoutMs15s / 1000).toFixed(1)}s)`
+                    : `流稳 ${audioMeter.healthPct}%`}
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </header>

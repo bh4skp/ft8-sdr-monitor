@@ -4,6 +4,7 @@ import type {
   DecoderConfigUpdate,
   DecoderStatus,
   Ft8DecodeRecord,
+  ProxyConfig,
 } from './shared-types';
 
 export interface Ft8ElectronApi {
@@ -14,6 +15,8 @@ export interface Ft8ElectronApi {
   getDecoderStatus: () => Promise<DecoderStatus>;
   updateDecoderConfig: (update: DecoderConfigUpdate) => Promise<DecoderStatus>;
   browseJt9Binary: () => Promise<string | null>;
+  getProxyConfig: () => Promise<ProxyConfig>;
+  setProxyConfig: (config: ProxyConfig) => Promise<ProxyConfig>;
   setBandContext: (band?: string, dialFreqKhz?: number) => void;
   resetLatencyCalibration: () => void;
   onAudioMeter: (cb: (payload: AudioMeterPayload) => void) => () => void;
@@ -30,6 +33,8 @@ const api: Ft8ElectronApi = {
   updateDecoderConfig: (update: DecoderConfigUpdate) =>
     ipcRenderer.invoke('decoder:update-config', update),
   browseJt9Binary: () => ipcRenderer.invoke('dialog:select-jt9'),
+  getProxyConfig: () => ipcRenderer.invoke('proxy:get-config'),
+  setProxyConfig: (config: ProxyConfig) => ipcRenderer.invoke('proxy:set-config', config),
   setBandContext: (band?: string, dialFreqKhz?: number) => {
     ipcRenderer.send('decoder:set-band', { band, dialFreqKhz });
   },

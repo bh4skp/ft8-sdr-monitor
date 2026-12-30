@@ -207,6 +207,26 @@ body,
   height: 28px;
 }
 
+.health-widget {
+  cursor: pointer;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.health-widget:hover {
+  background: var(--bg-elevated);
+}
+
+.health-widget.health-warn {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.health-widget.health-err {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.16);
+}
+
 .widget-label {
   font-family: var(--mono);
   font-size: 11px;
